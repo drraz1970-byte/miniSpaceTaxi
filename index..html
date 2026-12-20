@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Space Taxi KSU Salina</title>
+<style>
+  html,body{margin:0;background:#050509;color:#fff;font-family:monospace;height:100%;overflow:hidden}
+  body{display:grid;place-items:center}
+  #wrap{position:relative;width:min(100vw,1000px);aspect-ratio:4/3}
+  canvas{width:100%;height:100%;image-rendering:pixelated;background:#050509;border:2px solid #666;box-sizing:border-box}
+  #help{position:absolute;left:10px;bottom:8px;font-size:12px;color:#aaa;text-shadow:1px 1px #000}
+  #help b{color:#fff}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="game" width="800" height="600"></canvas>
+<div id="help"><b>ARROWS</b> thrust &nbsp; <b>SPACE</b> gear &nbsp; <b>R</b> restart level &nbsp; <b>M</b> sound</div>
+</div>
+<script>
+"use strict";
+
+/*
+  MINI SPACE TAXI — 
+  A self-contained HTML5 homage inspired by the visual/gameplay conventions
+  of the 1984 Commodore 64 version. No original audio, graphics, or assets
+  are included; speech is synthesized with Web Audio tones.
+  Vibe-coded using ChatGPT-5.6 Luna on Sept 8 2026 by Richard Zajac, with considerable revising to make it work.
+  Based on an original game by John Kutcher, Muse Software 1984.
+*/
+
+const C=document.getElementById("game"),X=C.getContext("2d");
+X.imageSmoothingEnabled=false;
+const W=800,H=600, TAU=Math.PI*2;
+let audioOn=true, bludgerOn=false, gravityOff=false, audioCtx=null, keys={}, score=0, level=0, state="play"; let wind=1; 
+let taxi, passenger, targetPad, delivered=new Set(), message="", messageT=0;
+let particles=[], texticles=[], swarm=[], stars=[], last=0, levelComplete=false, exitOpen=false;
+let facing=1;
+let wavetimer=0;
+let bludger=[], bludgerCenter=[];
+
+
+
+
+
+
+
+
+for(let i=0;i<180;i++) stars.push({x:Math.random()*W,y:Math.random()*H,s:Math.random()<.75?1:2,a:.25+Math.random()*.7});
+addEventListener("keydown",e=>{
+  if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key))e.preventDefault();
+  keys[e.key]=true;
+  if(e.key===" " && state=="play" ){ if(taxi && !e.repeat) taxi.gear=!taxi.gear; tone(taxi.gear?330:220,.08,"square"); }
+  if(e.key.toLowerCase()==="r") {
+      if (state=="won") level=0;
+    loadLevel(level);
+}
+  if(e.key.toLowerCase()==="m"){audioOn=!audioOn;if(audioOn)tone(660,.08,"square");}
+});
+addEventListener("keyup",e=>keys[e.key]=false);
+
+
+
+
+
+
+const levels=[
+ {name:"Intro Course",pads:[[80,500,220],[300,250,200],[580,400,140],],obs:[[80,502,220,15], [580,402,140,15], [300,250,200,350],[1,600,800,50]], start:[135,50],pass:0,color:"#434af5"},
+ {name:"The Lab",pads:[[55,505,155],[315,390,145],[585,500,155]],obs:[[55,507,155,12],[315,397,145,12],[585,502,155,12],[230,135,55,250],[230,485,55,100], [485,330,420,70],[1,600,800,50]],start:[400,75],pass:0,color:"#931a15"},
+ {name:"Winter Breeze",pads:[[45,520,125],[250,405,120],[455,300,120],[640,510,115]],obs:[[45,522,125,12],[250,407,120,12],[455,302,120,12],[640,512,115,12],[180,455,350,100],[385,350,45,95],[590,85,38,415],[1,600,800,50]],start:[500,70],pass:0,color:"#a0a0f0"},
+ {name:"Senior Capstone",pads:[[35,520,125],[225,350,115],[430,465,115],[635,285,125]],obs:[[35,522,125,12],[225,352,115,12],[430,467,115,12],[635,287,125,12],[440,370,45,45],[150,335,38,205],[550,370,480,110],[580,175,450,25],[1,600,800,50]],start:[390,530],pass:0,color:"#8800cc"}
+];
+
+
+
+function loadLevel(n){
+  level=n%levels.length; const L=levels[level];
+
+ 
+if(level==3) {
+particles.length=0;
+gravityOff=true;
+bludgerOn=true;
+}
+
+
+  delivered=new Set(); exitOpen=false; levelComplete=false; targetPad=null; message="";
+  taxi={x:L.start[0],y:L.start[1],vx:0,vy:0,w:42,h:22,gear:false,carrying:false,onPad:-1,landed:false};
+  passenger={pad:L.pass,x:0,y:0,walk:0,visible:true};
+
+  bludgerCenter={x:150, y:150, vx:0.6, vy:0.5, xmin:100, ymin:100, xmax:500, ymax:300};  
+  bludger={x:100, y:120, vx:0.3, vy:0.6, xmin:20, ymin:20, xmax:600, ymax:500}; 
+
+
+if(level==3) {
+taxi.vy=-0.1;
+
+for (let i = 0; i < 50; i++) {
+  burst3( Math.random()*100+350, H-20);
+
+}
+
+}
+
+targetPad=-1;
+
+  let randomColor=Math.floor(Math.random() * 6); 
+   passenger.c=randomColor;
+
+  placePassenger(); state="play";
+
+  say("HEY TAXI!" ,1520);
+}
+function placePassenger(){
+
+  let p=levels[level].pads[passenger.pad];
+  passenger.x=p[0]+p[2]/2; passenger.y=p[1]-13; passenger.walk=0; passenger.visible=true;
+  let randomColor=Math.floor(Math.random() * 6); 
+   passenger.c+=1; if(passenger.c>5) passenger.c=0;
+}
+function say(t,ms=1200){message=t;messageT=ms; speech(t)}
+function speech(t){
+  if(!audioOn)return;
+  const clean=t.toLowerCase();
+  if(clean.includes("hey")){tone(440,.10,"square");setTimeout(()=>tone(660,.11,"square"),110);setTimeout(()=>tone(520,.16,"square"),240)}
+  else if(clean.includes("thanks")){tone(590,.10,"square");setTimeout(()=>tone(740,.13,"square"),120)}
+  else {tone(300,.08,"square");setTimeout(()=>tone(380,.09,"square"),100)}
+}
+function tone(freq,dur,type="square"){
+  if(!audioOn)return;
+  try{
+    audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+    o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(.035,audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+dur);
+    o.connect(g).connect(audioCtx.destination);o.start();o.stop(audioCtx.currentTime+dur);
+  }catch(e){}
+}
+
+function rectHit(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function taxiBox(){return{x:taxi.x-21,y:taxi.y-11,w:42,h:22}}
+
+function update(dt){
+
+
+ updateParticles();
+  updateSwarm();
+  updateTexticles();
+  if(bludgerOn) updateBludger();
+ 
+  if(state!=="play" )return;
+  const L=levels[level], t=taxi;
+  const thrust=.06, drag=.995, max=3.8;
+  if(keys.ArrowUp) {t.vy-=thrust;tone(40,.09,"sawtooth");}
+  if(keys.ArrowDown){t.vy+=thrust; tone(30,.09,"sawtooth")}
+  if(!t.gear && keys.ArrowLeft){t.vx-=thrust; tone(50,.09,"sawtooth")}
+  if(!t.gear && keys.ArrowRight){t.vx+=thrust;tone(50,.09,"sawtooth")}
+  if(!gravityOff) t.vy+=.036;
+ // if(level==3) t.vy+=0.009;
+  if(level==2) t.vx+=0.006*wind;
+  if(!gravityOff) {t.vx*=drag;t.vy*=drag;}
+  t.vx=Math.max(-max,Math.min(max,t.vx));t.vy=Math.max(-max,Math.min(max,t.vy));
+  t.x+=t.vx*dt/16.67;t.y+=t.vy*dt/16.67;
+  if(level==2&&Math.random()*10<5) burst1( Math.random()*W, Math.random()*H);
+  if(exitOpen&&Math.random()*10<8) burst2( Math.random()*100+350, Math.random()*H/2);
+  if(level==1 && Math.random()*10<4 && !exitOpen) spawn_swarm( (Math.random()*100+600), (Math.random()*100 +200));
+  if(t.landed && level!==2) t.vx*=0.98;
+
+  // screen bounds
+  if(t.x<25){t.x=25;t.vx=Math.abs(t.vx)*.25;}
+  if(t.x>775){t.x=775;t.vx=-Math.abs(t.vx)*.25;}
+  if(t.y<22){t.y=22;}
+  if(t.y>610){t.y=610;t.vy=-Math.abs(t.vy)*.25; }
+
+  // obstacles
+  const tb=taxiBox();
+
+  for(const o of L.obs){
+    const b={x:o[0],y:o[1],w:o[2],h:o[3]};
+    if(rectHit(tb,b)){
+
+ const rainbow=["#f00", "#ff0", "#4a8ef5", "#0f0", "#d0f","#e0873a"];
+      const hard= Math.abs(t.vy)>3 || Math.abs(t.vx)>3;
+      if(hard || t.y>570 ){bigburst(t.x, t.y);   
+        if(taxi.carrying){textburst(t.x, t.y,"RIP","bold 14px sans-serif", rainbow[passenger.c])}; 
+              state="crash";  tone(70,3.0,"sawtooth");
+    
+              say("Press R to reset");  
+//               return;
+}
+
+      t.vx*=-.65;t.vy*=-.65;t.x+=t.vx*2;t.y+=t.vy*2;
+      let bx=t.x;
+      if(Math.abs(t.vx)>Math.abs(t.vy) )  bx=t.x-Math.sign(t.vx)*20; 
+      let by=t.y-Math.sign(t.vy)*5;
+        const bonk=["OUCH !", "BONK !", "THUNK !", "CLUNK !", "CRUNCH !","THUD !"];
+
+      burst(bx,by);tone(90,.12,"sawtooth");  
+         if (state=="play" && (Math.abs(t.vy)>1 || Math.abs(t.vx)>1)){
+             let randomBonk=Math.floor(Math.random() * 6); 
+
+             textburst(bx, by,bonk[randomBonk],"bold 14px 'Comic Sans MS', cursive, sans-serif","#Ffff0570");
+
+}
+      score=Math.max(0,score-50);
+    }
+  }
+
+
+  
+
+  // landing / pickup
+  t.landed=false;t.onPad=-1;
+  for(let i=0;i<L.pads.length;i++){
+    const p=L.pads[i], top=p[1], left=p[0], right=p[0]+p[2];
+    const centered=t.x>left+12 && t.x<right-12;
+    const feet=t.y+13;
+    if(centered && Math.abs(feet-top)<7 && Math.abs(t.vy)<0.9 && (!keys.ArrowUp) && (t.gear)){
+      t.y=top-17;t.vy*=0;t.landed=true;t.onPad=i;
+
+
+      if(!t.carrying && passenger.visible && passenger.pad===i){
+        passenger.walk=Math.min(1,passenger.walk+dt/450);
+        if(passenger.walk>=1){
+          passenger.visible=false;t.carrying=true;
+          // If entering a level carrying a passenger, destination is Pad 1.
+          if(level===0 || delivered.size===0 && false) targetPad=chooseTarget();
+          else targetPad=chooseTarget();
+          say("Pad "+(targetPad+1)+" please",25000);
+        }
+      }
+      if(t.carrying && targetPad===i && passenger.visible===false){
+        deliver();
+      }
+    }
+  }
+
+  // exit only after every pad has been used as a destination
+  if(delivered.size===L.pads.length){exitOpen=true}
+  if(exitOpen && t.x>365&&t.x<435&&t.y<45){
+    score+=500; tone(880,.1); setTimeout(()=>tone(1175,.15),100);
+    if(level<levels.length-1)loadLevel(level+1);
+    else {
+state="won";say("SHIFT COMPLETE!",3000);
+bigburst(bludger.x,bludger.y);
+bludgerOn=false;
+
+}
+  }
+
+  if(messageT>0)messageT-=dt;
+
+}
+
+function chooseTarget(){
+  const L=levels[level];
+  // Every pad must become a destination once. If beginning a level carrying
+  // a passenger, Pad 1 is the requested destination.
+//  if(taxi.carrying && delivered.size===0 && level>0) return 1;
+  const candidates=[];
+  for(let i=0;i<L.pads.length;i++)if(!delivered.has(i))candidates.push(i);
+  if(!candidates.length)return 1;
+  let i1 = (Math.random()*candidates.length|0);
+   let ichoice=candidates[i1];
+//  if(ichoice==0) ichoice+=1;
+  if (ichoice==passenger.pad) i1-=1;
+  if (i1<0) i1+=2;
+  if(i1>candidates.length-1){
+  ichoice-=1;
+  if(ichoice<0) ichoice+=2;
+  return ichoice;
+}
+ichoice= candidates[i1];
+
+
+  return ichoice;
+}
+function deliver(){
+ const rainbow=["#f00", "#ff0", "#4a8ef5", "#0f0", "#d0f","#e0873a"];
+  const d=targetPad;
+  delivered.add(d); taxi.carrying=false;targetPad=null;
+  score+=250+level*100;say("THANKS",1100); textburst(taxi.x, taxi.y,"THANKS","bold italic 12px sans-serif",rainbow[passenger.c]); wind*=-1;
+  if(delivered.size<levels[level].pads.length){
+    let candidates=[];
+    for(let i=0;i<levels[level].pads.length;i++)
+      {
+         if (delivered.size+1==levels[level].pads.length) {
+         if(!delivered.has(i)) continue
+          }
+        if(i!==d) candidates.push(i);
+       }
+    // Passenger appears on a different platform, preferably one not currently occupied.
+    passenger.pad=candidates[(Math.random()*candidates.length)|0];
+    setTimeout(()=>{placePassenger();say("HEY TAXI!",900)},650);
+  }else{
+    passenger.visible=false; setTimeout(()=>say("EXIT VIA TOP PORTAL",12000),700);
+  }
+}
+function burst(x,y){
+  for(let i=0;i<14;i++)particles.push({x,y,vx:(Math.random()-.5)*3,vy:(Math.random()-.5)*3,l:350,c:"#ff0"});
+}
+
+function textburst(x,y,string,font,color){
+  for(let i=0;i<1;i++)texticles.push({x,y,vx:(Math.random()-.5)*1.5,vy:-0.5,l:2350,c:color,s:string,f:font});
+}
+
+function bigburst(x,y){
+  for(let i=0;i<304;i++)particles.push({x,y,vx:(Math.random()-.5)*7,vy:(Math.random()-.8)*7,l:2350,c:"#ff0"});
+}
+
+function smallburst(x,y){
+  for(let i=0;i<4;i++)particles.push({x,y,vx:(Math.random()-.5)*3,vy:(Math.random()-.5)*3,l:350,c:"#ff08"});
+}
+
+function spawn_swarm(x,y){
+for(let i=0;i<1;i++)swarm.push({x,y,vx:(Math.random()*4-2),vy:(Math.random()*4-2),l:2850,c:"#f99"});
+swarm.push({x,y,vx:(Math.random()*4-2),vy:(Math.random()*4-2),l:2350,c:"#6ff"});
+}
+
+function burst1(x,y){
+  for(let i=0;i<1;i++)particles.push({x,y,vx:0,vy:0,l:1850,c:"#aaa"});
+}
+function burst2(x,y){
+  for(let i=0;i<1;i++)particles.push({x,y,vx:(Math.random()-.5)*1,vy:0,l:850,c:"#119"});particles.push({x,y,vx:(Math.random()-.5)*1,vy:0,l:1350,c:"#6ff"});
+//stargate particles;
+//119   dcd   6ff;
+}
+
+function burst3(x,y){
+  for(let i=0;i<1;i++)particles.push({x,y,vx:(Math.random()-.5)*1,vy:-6*(Math.random()*0.9+0.2),l:850,c:"#119"});particles.push({x,y,vx:(Math.random()-.5)*1,vy:-6*(Math.random()*0.8+0.2),l:1350,c:"#6ff"});
+}
+
+
+
+function updateParticles(){
+  particles=particles.filter(p=>(p.l-=16)>0);
+  if(!exitOpen) particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.04});
+if(exitOpen)particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy-=.04});
+
+    if(level==2) particles.forEach(p=>{p.vx+=.09*wind});
+
+}
+
+
+function updateTexticles(){
+  texticles=texticles.filter(p=>(p.l-=16)>0);
+texticles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy-=.04});
+}
+
+
+function updateBludger(){
+let BC=bludgerCenter;
+let b=bludger;
+
+BC.x+=BC.vx/2; 
+if (BC.x > BC.xmax ){
+BC.x=BC.xmax;
+BC.vx*=-1;
+}
+if (BC.x < BC.xmin ){
+BC.x=BC.xmin;
+BC.vx*=-1;
+}
+
+BC.y+=BC.vy/2; 
+if (BC.y > BC.ymax ){
+BC.y=BC.ymax;
+BC.vy*=-1;
+}
+if (BC.y < BC.ymin ){
+BC.y=BC.ymin;
+BC.vy*=-1;
+}
+
+b.x+=b.vx/15;b.y+=b.vy/15;
+b.vx+=0.007*(BC.x-b.x);   b.vy+=0.009*(BC.y-b.y);
+
+if (b.x < b.xmin ) b.x=b.xmin;
+if (b.x > b.xmax ) b.x=b.xmax;
+if (b.y < b.ymin ) b.y=b.ymin;
+if (b.y > b.ymax ) b.y=b.ymax;
+
+//colision check:
+
+const tb=taxiBox(); 
+let t=taxi;
+ const rainbow=["#f00", "#ff0", "#4a8ef5", "#0f0", "#d0f","#e0873a"];
+let s={x: b.x-25, y:b.y-38, w:50, h:40};
+ if(rectHit(tb,s) && state=="play") {bigburst((t.x+b.x)/2, (t.y+b.y)/2);   
+        if(taxi.carrying){textburst(t.x, t.y,"RIP","bold 14px sans-serif", rainbow[passenger.c])}; 
+              state="crash";  tone(70,3.0,"sawtooth");
+    
+              say("Press R to reset");  
+              return;
+
+
+
+}
+
+
+
+
+
+
+}
+
+
+
+
+
+function updateSwarm(){
+  const tb=taxiBox(); 
+ swarm=swarm.filter(p=>(p.l-=16)>0);
+  swarm.forEach(p=>{p.x+=p.vx/2;p.y+=p.vy/2;p.vy-=.04;p.vx+=0.01*(600-p.x);   p.vy+=0.015*(200-p.y);
+ if(level==1){
+let s={x: p.x, y:p.y, w:1, h:1};
+ if(rectHit(tb,s)) {smallburst(p.x,p.y);tone(390,.01,"sawtooth");
+  score=Math.max(0,score-20);
+}
+}
+
+}
+);
+
+
+}
+
+function draw(){
+  X.fillStyle="#07070d";X.fillRect(0,0,W,H);
+  // stars
+  for(const s of stars){
+   X.globalAlpha=s.a;X.fillStyle="#ddd";X.fillRect(s.x,s.y,s.s,s.s)
+    if(gravityOff){
+     s.x-=(H-s.y+100)/H*0.2;       if(s.x < 0) s.x=W; 
+     s.y-=(200+s.x)/W*0.2; if(s.y<0) s.y=H;
+     }
+   }
+  X.globalAlpha=1;
+
+  drawHUD();
+  const L=levels[level];
+  // skyline / scenery
+  if(!gravityOff) drawScenery();
+  // obstacles
+   let c=L.color;
+  L.obs.forEach((o,i)=>drawObstacle(o,i,c));
+  // pads
+  L.pads.forEach((p,i)=>drawPad(p,i));
+  // exit
+  if(exitOpen)drawExit();
+  // passenger
+  if(passenger.visible)drawPassenger();
+  // taxi
+  if (state!=="crash") drawTaxi();
+  // particles
+  particles.forEach(p=>{X.fillStyle=p.c;X.fillRect(p.x|0,p.y|0,2,2)});
+
+//bludger;
+
+if(bludgerOn){
+let bCx=bludgerCenter.x; let bCy=bludgerCenter.y;
+let bx=bludger.x; let by = bludger.y;
+ drawBludger(bCx, bCy, bx, by);
+}
+
+  // texticles
+ texticles.forEach(a=>{X.fillStyle=a.c;
+
+X.font=a.f;X.fillText(a.s,a.x,a.y);
+
+});
+
+
+
+// level text
+  switch (level) {
+
+  case 0:
+    gravityOff=false;
+    break;
+
+  case 1:
+  X.fillStyle="#AAA";X.textAlign="left";
+  X.font="12px monospace";
+  X.fillText("CAUTION HIGH VOLTAGE",580,352);
+    break;
+
+  case 3:
+   if(state=="won"){
+     X.fillStyle="#fdfdf0";X.textAlign="left";
+  X.font="10px monospace";
+  X.fillText("Zajac 2026",570,405); X.fillStyle="#f0f0f0";X.textAlign="left"; 
+  X.fillText("inspired by Space Taxi by John F. Kutcher",570,420); 
+  X.fillText("Muse Software 1984 ",570,435);         
+  }
+    break;
+}
+
+
+
+
+
+  // swarm
+  swarm.forEach(p=>{X.fillStyle=p.c;X.fillRect(p.x|0,p.y|0,2,2)});
+
+  if(messageT>0)drawMessage(message);
+  if(state==="won")drawWin();
+}
+function drawHUD(){
+  X.fillStyle="#000";X.fillRect(0,0,W,42);
+  X.fillStyle="#d8b400";X.font="bold 17px monospace";
+  X.fillText("MINI SPACE TAXI",14,25);
+  X.font="14px monospace";X.fillText("KSU SALINA",178,24);
+  X.fillText("SCORE "+String(score).padStart(6,"0"),590,24);
+  X.fillStyle="#aaa";X.fillText((level+1)+"/4  "+levels[level].name,315,24);
+
+ X.fillStyle="#1d1d32"; if(!gravityOff) X.fillRect(0,H-58,W,58);
+   X.fillStyle="#ddd";X.font=" 13px monospace";
+  if(level<1)X.fillText("Deploy landing gear to land (spacebar). Sideways thrusters don't work when the landing gear is out.",14,60);
+  if(level==2)X.fillText("Wind Advisory in effect.",14,60);
+  if(level==3)X.fillText("CAUTION - No planetary gravity detected.",14,60);
+}
+function drawScenery(){
+  // C64-like sparse buildings/terrain
+  X.fillStyle="#151526";
+  for(let x=0;x<W;x+=55){
+    let h=25+((x*13)%80); X.fillRect(x,H-58-h,43,h);
+    for(let y=H-45-h;y<H-65;y+=13){X.fillStyle="#30304a";X.fillRect(x+7,y,5,5);X.fillRect(x+24,y,5,5)}
+    X.fillStyle="#151526";
+  }
+
+
+}
+function drawPad(p,i){
+  let [x,y,w]=p;
+  X.fillStyle="#1b1b28";X.fillRect(x,y,w,13);
+  X.fillStyle="#f0f0f0";X.fillRect(x,y,w,3);
+  X.fillStyle="#555";X.fillRect(x+3,y+5,w-6,5);
+  X.fillStyle="#fff";X.font="bold 17px monospace";X.textAlign="center";X.fillText(String(i+1),x+w/2,y-7);X.textAlign="left";
+  if(delivered.has(i)){X.fillStyle="#6f6";X.fillRect(x+w/2-3,y+5,6,4)}
+}
+function drawObstacle(o,i,c){
+  let [x,y,w,h]=o;
+//  let color=c;
+  X.fillStyle="#4d1b53";X.fillRect(x,y,w,h); 
+  X.fillStyle="#dddddd";X.fillRect(x+3,y+3,w-6,4);
+  X.fillStyle=c;  X.fillRect(x+5,y+12,w-10,h-17);
+//  X.fillStyle="#534af5";X.fillRect(x+5,y+12,w-10,h-17);
+
+  for(let yy=y+20;yy<y+h-5;yy+=18){X.fillStyle="#e85bc0";X.fillRect(x+8,yy,5,5)}
+}
+
+
+function drawBludger(bCx, bCy, bx , by) {
+//let[x,y]=bludgerCenter;
+//X.fillStyle="#fff";X.font="bold 8px monospace";X.textAlign="center";X.fillText("o",bCx,bCy);X.textAlign="left";
+
+X.fillStyle="#fff";X.font="bold 48px monospace";X.textAlign="center";X.fillText("👾",bx,by);X.textAlign="left";
+
+}
+
+
+
+
+function drawExit(){
+  X.fillStyle="#119";X.fillRect(350,0,100,43);
+  X.fillStyle="#dcd";X.fillRect(362,35,76,6);
+  X.fillStyle="#6ff";X.font="bold 18px monospace";X.textAlign="center";X.fillText("EXIT HERE",400,18);X.textAlign="left";
+}
+function drawPassenger(){
+   const rainbow=["#f00", "#ff0", "#4a8ef5", "#0f0", "#d0f","#e0873a"];
+//( hex for RED, YELLOW, BLUE, GREEN, PURPLE, ORANGE);
+  let x=passenger.x-(passenger.walk*22),y=passenger.y;
+  if(taxi.x>passenger.x) x=passenger.x+(passenger.walk*22);
+  X.fillStyle="#f0b8a0";X.fillRect(x-4,y-15,8,9);
+
+  X.fillStyle=rainbow[passenger.c]; X.fillRect(x-5,y-6,10,12);X.fillRect(x-6,y-13,14,2);
+  X.fillStyle="#f0b8a0";X.fillRect(x-6,y+6,4,9);X.fillRect(x+2,y+6,4,9);
+ 
+  
+     
+   if (passenger.walk==0) {
+      X.fillStyle="#fff";  
+       
+//      X.fillRect(x-8,y-9,3,6); 
+      wavetimer+=1;X.fillStyle="#f0b8a0";
+      if(wavetimer>50){
+         
+         if(wavetimer>100) wavetimer=0;
+            X.fillRect(x-12,y-13,3,6);
+            X.fillRect(x-10,y-8,4,3); 
+            X.fillRect(x-7,y-5,4,3);
+      }
+      else {
+            X.fillRect(x-11,y-15,3,8);
+            X.fillRect(x-8,y-9,3,6); 
+           }
+    if (Math.random()*1000<2) textburst(passenger.x, passenger.y,"HEY TAXI","bold italic 12px sans-serif",rainbow[passenger.c]);
+//   const rainbow=["#f00", "#ff0", "#4a8ef5", "#0f0", "#d0f","#e0873a"];
+
+
+   }
+   }
+function drawTaxi(){
+  let t=taxi,x=t.x,y=t.y;
+
+  X.save();X.translate(x,y);
+  // thruster flames
+  if(keys.ArrowUp){X.fillStyle="#ff8";X.fillRect(-4,13,8,7+2*Math.random());X.fillStyle="#f80";X.fillRect(-2+2*Math.random()-1,17,4,6+2*Math.random())}
+  if(keys.ArrowDown){X.fillStyle="#ff8";X.fillRect(-4,-20,8,7); X.fillStyle="#f88";X.fillRect(-2,-22+2*Math.random()-1,5,4+2*Math.random())}
+  if(!t.gear&&keys.ArrowLeft){X.fillStyle="#ff8";X.fillRect(20,-4,10,6); X.fillStyle="#f98";X.fillRect(27,-3,5,4);  facing=-1;}
+  if(!t.gear&&keys.ArrowRight){X.fillStyle="#ff8";X.fillRect(-30,-4,10,7);X.fillStyle="#f98";X.fillRect(-32,-3,5,4); facing=1;}
+  // beetle body
+if(facing==1) {
+  X.fillStyle="#d8b400";X.fillRect(-20,-6,28,15);
+  X.fillStyle="#ffe64a";X.fillRect(-16,-9,21,9);}
+else{  
+ X.fillStyle="#d8b400";X.fillRect(-8,-6,28,15);
+  X.fillStyle="#ffe64a";X.fillRect(-5,-9,21,9);
+}
+//  X.fillStyle="#ffe64a";X.fillRect(-16,-12,31,9);
+  X.fillStyle="#f6d52a";X.fillRect(-24,-2,48,9);
+if(facing==1) {
+  X.fillStyle="#111";X.fillRect(-11,-7,13,6);
+  X.fillStyle="#75cfff";X.fillRect(-9,-6,8,4);}
+else{
+  X.fillStyle="#111";X.fillRect(-1,-7,13,6);
+  X.fillStyle="#75cfff";X.fillRect(2,-6,8,4);
+}
+  X.fillStyle="#655";X.fillRect(-19,6,8,7);X.fillRect(11,6,8,7);
+  X.fillStyle="#ffe64a";X.fillRect(-22,-3,4,4);X.fillRect(18,-3,4,4);
+  if(t.gear){
+    X.strokeStyle="#fff";X.lineWidth=2;
+    X.beginPath();X.moveTo(-14,9);X.lineTo(-18,16);X.moveTo(14,9);X.lineTo(18,16);X.stroke();
+    X.fillStyle="#aaa";X.fillRect(-21,15,7,3);X.fillRect(14,15,7,3);
+  }
+  X.restore();
+}
+function drawMessage(m){
+  X.fillStyle="rgba(80,80,150,.85)";X.fillRect(170,52,460,38);
+  X.strokeStyle="#fff";X.strokeRect(170,52,460,38);
+  X.fillStyle="#fff";X.font="bold 20px monospace";X.textAlign="center";X.fillText(m,400,78);X.textAlign="left";
+}
+function drawWin(){
+const today = new Date();
+  X.fillStyle="rgba(0,0,0,.86)";X.fillRect(130,190,540,180);
+  X.strokeStyle="#fff";X.strokeRect(130,190,540,180);
+  X.fillStyle="#ffe64a";X.textAlign="center";
+  X.font="bold 28px monospace";
+  X.fillText("SPACE TAXI CHALLENGE COMPLETE",400,245);
+//  X.fillText("All four levels accomplished.",400,285);
+  X.font="18px monospace";X.fillText("FINAL SCORE "+score,400,320);
+  X.fillText(today.toDateString(),400,285);
+  X.fillText("Press R to play again.",400,350);X.textAlign="left";
+}
+
+function loop(t){
+  let dt=Math.min(32,t-last||16);last=t;update(dt);draw();requestAnimationFrame(loop)
+}
+loadLevel(0);requestAnimationFrame(loop);
+</script>
+</body>
+</html>
